@@ -1,0 +1,322 @@
+Você é um especialista em python e openclaw. Escreva scripts em python para cada um desses endpoints. A ideia é que um agente do openclaw seja capaz de receber um pedido do usuário, interpretar, e fazer a chamada adequada relacionada ao pedido através de um desses scripts. Exemplo:
+"Busque o usuário com o cpf 12345678901" -> Agente usa o script do endpoint GET /api/{org}/v1/identity/registers/{cpf} -> Interpreta o retorno -> dá o feedback para o usuário, mostrando o status code, objeto do retorno e explicando o que aconteceu
+
+A URL ficara no arquivo txt base_url.txt, e o token de autenticação ficará no arquivo txt auth_token.txt. As credenciais usadas pelo usuário também ficarão em um txt, chamado credentials.txt
+
+Segue a documentação da API:
+
+1) Base de roteamento e convenções
+HRF.Web (API principal)
+As rotas usam attribute routing (MapHttpAttributeRoutes).
+
+Para controllers que herdam OrganizationPreffixedController, o prefixo é automaticamente: 
+
+api/{org}/v1/{routePrefix}
+
+Exemplo: AuthController [RoutePrefix("auth")] ⇒ api/{org}/v1/auth/...
+
+Observação importante: em AbstractQuizController e AbstractStandController, vários métodos usam [System.Web.Mvc.HttpGet/HttpPost] (namespace MVC) em vez de System.Web.Http. Em Web API isso pode não restringir verbo como esperado. Na prática, trate esses endpoints como potencialmente ambíguos quanto ao método HTTP até confirmar em runtime.
+
+2) Códigos de retorno (padrão geral da API)
+Pelo ApiExceptionFilter:
+
+200 OK: sucesso (e, em alguns casos legados, erros de regra de negócio específicos como NO_NAME_TO_PERSON e BIRTH_DATE... também retornam 200 com payload de erro).
+
+204 NoContent: alguns endpoints sem corpo (ex.: log/error, delete bem-sucedido de identidade).
+
+400 BadRequest: validações, IDs inválidos, CPF inválido, etc.
+
+401 Unauthorized: credencial/token inválido.
+
+403 Forbidden: usuário sem role/permissão.
+
+404 NotFound: alguns fluxos de identidade (CPF não encontrado em pontos específicos).
+
+500 InternalServerError: falhas inesperadas, timeout, integração externa, etc.
+
+Formato de erro: JSON com errorCode, message e opcionalmente data.
+
+3) Rotas da API (HRF.Web)
+Abaixo, BASE = /api/{org}/v1.
+
+AUTH (RoutePrefix("auth"))
+POST BASE/auth/login
+
+In: LoginForm { login, password }
+
+Out: token + dados de sessão (TokenResponse)
+
+Comportamento: valida credenciais, gera token persistente, audita login
+
+Retornos: 200, 400, 401, 403
+
+POST BASE/auth/logout
+
+In: header Authorization (Token)
+
+Out: vazio
+
+Comportamento: invalida token do usuário
+
+Retornos: 200, 401/403
+
+POST BASE/auth/refresh
+
+In: token no Authorization
+
+Out: tempos/expiração do token
+
+Retornos: 200, 401/403
+
+CLIENT (RoutePrefix("client")) — role ADMIN
+GET BASE/client/storeGroup
+
+In (query): filtro StoreGroupEntity
+
+Out: lista de store groups
+
+GET BASE/client/{id}
+
+Out: ClientForm
+
+GET BASE/client/defaultConfiguration
+
+Out: configuração default
+
+POST BASE/client
+
+In: ClientForm
+
+Out: cliente criado/atualizado
+
+PUT BASE/client/{id}
+
+In: ClientForm
+
+Out: cliente atualizado
+
+DELETE BASE/client/{id}
+
+Out: vazio
+
+Retornos: majoritariamente 200; 400 em validações/erros de persistência; 401/403
+
+USER (RoutePrefix("user")) — role ADMIN
+GET BASE/user
+
+In: UserEntityForm (filtros query)
+
+Out: lista de usuários
+
+GET BASE/user/{userId}
+
+Out: usuário
+
+POST BASE/user
+
+In: UserEntity
+
+Out: usuário criado
+
+PUT BASE/user/{userId}
+
+In: UserEntity
+
+Out: usuário atualizado
+
+DELETE BASE/user/{userId}
+
+Out: vazio
+
+GET BASE/user/rolesaccess
+
+Out: mapa de roles/acessos
+
+Retornos: 200, 400, 401/403
+
+STOREGROUP (RoutePrefix("storegroup"))
+GET BASE/storegroup
+
+GET BASE/storegroup/stores
+
+GET BASE/storegroup/stands
+
+GET BASE/storegroup/{storeGroupId}/stores (apenas ADMIN)
+
+GET BASE/storegroup/{storeGroupId}/stands (apenas ADMIN)
+
+Retornos: 200, 400 (id inválido), 401/403
+
+CREDIT ANALYSIS (RoutePrefix("creditAnalysis"))
+GET BASE/creditAnalysis
+
+In: AnalysisListDto + gridResponse
+
+Out: lista/grid de análises
+
+GET BASE/creditAnalysis/{requestId}
+
+GET BASE/creditAnalysis/{requestId}/match
+
+GET BASE/creditAnalysis/{requestId}/image (format=base64 opcional)
+
+GET BASE/creditAnalysis/{requestId}/related/byimage
+
+GET BASE/creditAnalysis/byimage?caseIds=...
+
+GET BASE/creditAnalysis/bycpf?caseIds=...
+
+GET BASE/creditAnalysis/{requestId}/related/summary
+
+GET BASE/creditAnalysis/{requestId}/related (limites, offset, orderBy, field)
+
+POST BASE/creditAnalysis
+
+In: AnalysisForm (cpf, image base64, mime etc.)
+
+GET BASE/creditAnalysis/last
+
+GET BASE/creditAnalysis/{requestId}/comments
+
+Retornos: 200, 400 (INVALID_GUID, ANALYSIS_NOT_FOUND etc.), 403, 500
+
+IDENTITY (RoutePrefix("identity"))
+GET BASE/identity/{id}
+
+GET BASE/identity (IdentityRegisterForm query)
+
+POST BASE/identity/registers/firs (IdentityRegisterFirsRequest)
+
+POST BASE/identity (AnalysisForm) – validação
+
+PUT BASE/identity (IdentityUpdateForm) – atualização
+
+GET BASE/identity/{cpf}/firs (requestedAlgorithms)
+
+POST BASE/identity/new (AnalysisForm, requestedAlgorithms)
+
+POST BASE/identity/find (AnalysisForm)
+
+GET BASE/identity/analysis (IdentityAnalysisForm, gridResponse)
+
+GET BASE/identity/analysis/{internalId}/image (format=base64 opcional)
+
+GET BASE/identity/analysis/{internalId}/matchImage
+
+GET BASE/identity/analysis/filterDict
+
+PUT BASE/identity/{id}/allowed (AllowedState { allowed })
+
+GET BASE/identity/registers/{cpf}/image
+
+GET BASE/identity/registers/{cpf}
+
+GET BASE/identity/registers/{cpf}/{internalId}
+
+GET BASE/identity/registers/{cpf}/{internalId}/image
+
+DELETE BASE/identity/registers/{cpf}
+
+GET BASE/identity/registers/{cpf}/image-history
+
+Retornos: 200, 204 (delete ok), 400, 404 (alguns casos CPF não encontrado), 500
+
+PERSONAL INFO (RoutePrefix("personalinfo"))
+POST BASE/personalinfo/{cpf}
+
+In: CPF + body opcional InfoAnalysisForm { email }
+
+Out: PersonalInfoResponse
+
+Retornos: 200, 400/401/403
+
+LOG (RoutePrefix("log"))
+POST BASE/log/error
+
+In: ErrorObject
+
+Out: vazio
+
+Retornos: 204, 400
+
+I18N (RoutePrefix("i18n")) — anônimo permitido
+GET BASE/i18n/results
+
+GET BASE/i18n/reasons
+
+GET BASE/i18n/{cult}
+
+Retornos: 200
+
+QUIZ (RoutePrefix("quiz"))
+GET BASE/quiz/{caseId}
+
+Out: perguntas do quiz
+
+POST BASE/quiz/{caseId}
+
+In: IDictionary<long, string[]> respostas
+
+Out: score (float)
+
+Retornos: 200, 400, 401/403
+
+Nota técnica: atributos HTTP estão com namespace MVC (ver observação inicial).
+
+STAND (RoutePrefix("stand"))
+POST BASE/stand/start/{requestId}
+
+GET BASE/stand/resolve/{requestId} (recebe body ResolveAnalysisDto)
+
+POST BASE/stand/submit/{requestId} (PendingCaseDto)
+
+Retornos: 200, 400, 401/403
+
+Nota técnica: também usa atributos HTTP de MVC.
+
+REPORT (RoutePrefix("report"))
+GET BASE/report/analysis/queue (anônimo)
+
+GET BASE/report/identity (roles API/CLIENT_ADMIN)
+
+GET BASE/report/analysis?start=...&end=... (anônimo)
+
+Retornos: 200, 401/403 quando aplicável
+
+4) API adicional (HRF.Checkin, ASP.NET Core)
+Base direta por atributo:
+
+POST /api/auth (AuthController.LoginApi)
+
+GET /api/report (ReportController.GetReport(DateTime startDate), stream CSV na resposta)
+
+5) Campos principais de entrada (resumo)
+LoginForm: login, password
+
+AnalysisForm: cpf, image (base64), mime, opcionais (name, birthDate, gender, threshold, score, etc.)
+
+IdentityUpdateForm: cpf obrigatório; demais campos opcionais (allowed, image, name, etc.)
+
+IdentityRegisterFirsRequest: timestamp, limit, firType, cpfs[]
+
+InfoAnalysisForm: email
+
+ResolveAnalysisDto: result, comment
+
+AllowedState: allowed
+
+Verificações executadas
+✅ sed -n '1,220p' HRF.Web/App_Start/WebApiConfig.cs
+✅ rg -n "\\[(Route|HttpGet|HttpPost|HttpPut|HttpDelete|AcceptVerbs|RoutePrefix)" HRF.Web/Controllers/API/*.cs
+✅ sed -n '1,260p' HRF.Web/Controllers/ControllerExceptions/ApiExceptionFilter.cs
+✅ sed -n '1,280p' HRF.Web/Models/Security/CustomRolesProvider.cs
+✅ sed -n '1,220p' HRF.Web/Controllers/API/AbstractAuthController.cs
+✅ sed -n '1,260p' HRF.Web/Controllers/API/AbstractClientController.cs
+✅ sed -n '1,260p' HRF.Web/Controllers/API/AbstractUserController.cs
+✅ sed -n '1,240p' HRF.Web/Controllers/API/AbstractStoreController.cs
+✅ sed -n '1,220p' HRF.Web/Controllers/API/AbstractQuizController.cs
+✅ sed -n '1,220p' HRF.Web/Controllers/API/AbstractStandController.cs
+✅ sed -n '1,220p' HRF.Web/Controllers/API/AbstractPersonalInfoController.cs
+✅ sed -n '1,220p' HRF.Web/Controllers/API/AbstractLogController.cs
+✅ sed -n '1,220p' HRF.Checkin/Controllers/AuthController.cs
+✅ sed -n '1,220p' HRF.Checkin/Controllers/ReportController.cs
